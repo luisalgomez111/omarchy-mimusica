@@ -370,6 +370,25 @@ Panel {
     }
   }
 
+  // Estado estable para el panel: al cambiar de pista mpv pasa un instante por
+  // "sin canción"; se espera 800 ms antes de darlo por detenido para que el
+  // panel no cambie de forma (ni de tamaño) en ese salto.
+  property bool sonandoPanel: false
+  onSonandoChanged: {
+    if (sonando) { esperaParada.stop(); sonandoPanel = true }
+    else esperaParada.restart()
+  }
+  Timer {
+    id: esperaParada
+    interval: 800
+    onTriggered: root.sonandoPanel = root.sonando
+  }
+  // Última canción conocida: se mantiene durante el salto entre pistas.
+  property var cancionPanel: null
+  readonly property var cancionVista: cancionActual ? cancionActual : (sonandoPanel ? cancionPanel : null)
+  onCancionActualChanged: if (cancionActual) cancionPanel = cancionActual
+  onSonandoPanelChanged: if (!sonandoPanel) cancionPanel = null
+
   // ---------- barra ----------
   implicitWidth: fila.implicitWidth + Style.space(14)
   implicitHeight: bar ? bar.barSize : Style.bar.sizeHorizontal
@@ -451,7 +470,7 @@ Panel {
           id: portadaGrande
           width: Style.space(64)
           height: Style.space(64)
-          archivo: root.cancionActual ? root.cancionActual.c : ""
+          archivo: root.cancionVista ? root.cancionVista.c : ""
         }
 
         Column {
@@ -465,7 +484,7 @@ Panel {
             textFormat: Text.PlainText
             width: parent.width
             elide: Text.ElideRight
-            text: root.sonando ? root.titulo : "Nada sonando"
+            text: root.sonandoPanel ? (root.cancionVista ? root.cancionVista.t : root.titulo) : "Nada sonando"
             color: root.fg
             font.family: root.fontFamily
             font.pixelSize: Style.font.title
@@ -475,7 +494,7 @@ Panel {
             textFormat: Text.PlainText
             width: parent.width
             elide: Text.ElideRight
-            text: root.sonando ? root.artista
+            text: root.sonandoPanel ? (root.cancionVista ? root.cancionVista.a : root.artista)
               : (root.cargando ? "Leyendo tu música…" : root.canciones.length + " canciones · " + root.albumes.length + " discos · " + root.artistas.length + " artistas")
             color: root.dim
             font.family: root.fontFamily
@@ -485,8 +504,8 @@ Panel {
             textFormat: Text.PlainText
             width: parent.width
             elide: Text.ElideRight
-            visible: !!root.cancionActual
-            text: root.cancionActual ? "󰀥 " + root.cancionActual.al + (root.cancionActual.y ? " (" + root.cancionActual.y + ")" : "") : ""
+            // Siempre ocupa su línea para que el bloque no se mueva.
+            text: root.cancionVista ? "󰀥 " + root.cancionVista.al + (root.cancionVista.y ? " (" + root.cancionVista.y + ")" : "") : ""
             color: discoArea.containsMouse ? root.acento : root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -505,7 +524,9 @@ Panel {
       Row {
         width: parent.width
         spacing: Style.space(8)
-        visible: root.sonando
+        // Siempre presente (atenuada si no suena) para que el panel no salte.
+        opacity: root.sonandoPanel ? 1 : 0.35
+        enabled: root.sonandoPanel
 
         Text {
           textFormat: Text.PlainText

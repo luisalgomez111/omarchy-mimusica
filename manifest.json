@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.luisalgomez111.mimusica",
   "name": "Mi música",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "luisalgomez111",
   "description": "Reproductor de la biblioteca local (~/Music) con mpv: buscador, cola, aleatorio y volumen.",
   "kinds": ["bar-widget"],
