@@ -46,6 +46,7 @@ Panel {
   property real duracion: 0
   property real volumen: 70
   property bool aleatorio: false
+  property int repetir: 0         // 0 no · 1 toda la cola · 2 la canción
   property var pendientes: []
 
   readonly property bool sonando: !inactivo && ruta !== ""
@@ -122,7 +123,7 @@ Panel {
     artistas = a2
     generos = a3
     cargando = false
-    actualizarLista()
+    restaurarEstado()
   }
 
   Process {
@@ -187,6 +188,8 @@ Panel {
   }
 
   function abrirGrupo(g) {
+    // Se recuerda dónde estaba en la lista de grupos para «Volver».
+    if (!grupo && filtro === "") posPadre = posicionActual()
     grupo = g
     limpiarFiltro()
     actualizarLista()
@@ -196,6 +199,7 @@ Panel {
     grupo = null
     limpiarFiltro()
     actualizarLista()
+    if (posPadre) { irA(posPadre); posPadre = null }
   }
 
   function activar(n) {
@@ -221,7 +225,83 @@ Panel {
     lista.positionViewAtIndex(seleccion, ListView.Contain)
   }
 
-  onOpenedChanged: if (opened) { limpiarFiltro(); actualizarLista() }
+  // ---------- recordar dónde quedó ----------
+  // Pestaña, grupo abierto (artista/disco/género) y posición en la lista se
+  // guardan al cerrar el panel en ~/.cache/mimusica/estado.json, y se recuperan
+  // al abrirlo y al arrancar el shell. La búsqueda no se guarda.
+  property var posPadre: null       // posición en la lista de grupos antes de abrir uno
+  property var posPendiente: null   // posición a aplicar cuando la lista sea visible
+
+  FileView {
+    id: estadoArchivo
+    path: root.cacheDir + "/estado.json"
+    blockLoading: true
+    printErrors: false
+  }
+
+  function claveGrupo(g) { return g ? g.tipo + "\u0001" + (g.artista || "") + "\u0001" + g.titulo : "" }
+
+  function posicionActual() {
+    var arriba = lista.indexAt(1, lista.contentY + 1)
+    return { seleccion: seleccion, arriba: arriba < 0 ? 0 : arriba }
+  }
+
+  function irA(pos) {
+    if (!pos || elementos.length === 0) return
+    var max = elementos.length - 1
+    seleccion = Math.max(0, Math.min(max, pos.seleccion | 0))
+    posPendiente = { arriba: Math.max(0, Math.min(max, pos.arriba | 0)) }
+    if (opened) Qt.callLater(aplicarPosicion)
+  }
+
+  function aplicarPosicion() {
+    if (!posPendiente) return
+    lista.positionViewAtIndex(posPendiente.arriba, ListView.Beginning)
+    posPendiente = null
+  }
+
+  function guardarEstado() {
+    if (cargando || filtro !== "") return   // con búsqueda activa se conserva lo anterior
+    var pos = posicionActual()
+    var e = { pestana: pestana, grupo: claveGrupo(grupo), seleccion: pos.seleccion, arriba: pos.arriba,
+              padre: posPadre }
+    try { estadoArchivo.setText(JSON.stringify(e)) } catch (x) { console.warn("mimusica: no se pudo guardar el estado") }
+  }
+
+  function leerEstado() {
+    try { var e = JSON.parse(estadoArchivo.text()); return e && typeof e === "object" ? e : null } catch (x) { return null }
+  }
+
+  function restaurarEstado() {
+    var e = leerEstado()
+    // Tras recargar la biblioteca se respeta lo que se está viendo ahora.
+    if (yaRestaurado) e = { pestana: pestana, grupo: claveGrupo(grupo), seleccion: seleccion,
+                            arriba: posicionActual().arriba, padre: posPadre }
+    yaRestaurado = true
+    grupo = null
+    if (e) {
+      pestana = Math.max(0, Math.min(pestanas.length - 1, e.pestana | 0))
+      var grupos = pestana === 1 ? albumes : pestana === 2 ? artistas : pestana === 3 ? generos : []
+      for (var i = 0; i < grupos.length; i++) if (claveGrupo(grupos[i]) === e.grupo) { grupo = grupos[i]; break }
+      posPadre = grupo ? e.padre || null : null
+    }
+    actualizarLista()
+    if (e && (grupo || !e.grupo)) irA(e)
+  }
+  property bool yaRestaurado: false
+
+  onOpenedChanged: {
+    if (opened) {
+      if (filtro !== "") {
+        limpiarFiltro()
+        var e = leerEstado()
+        if (e && e.pestana === pestana && e.grupo === claveGrupo(grupo)) irA(e)
+      }
+      Qt.callLater(aplicarPosicion)
+    } else {
+      guardarEstado()
+    }
+  }
 
   // ---------- mpv ----------
   function enviar(cmd) {
@@ -241,18 +321,20 @@ Panel {
     if (arrancando) return
     arrancando = true
     Quickshell.execDetached(["sh", "-c",
-      "mkdir -p \"$1\" && exec mpv --idle=yes --no-video --no-terminal --force-window=no --volume=" + Math.round(volumen) + " --input-ipc-server=\"$2\"",
+      "mkdir -p \"$1\" && exec mpv --idle=yes --no-video --no-terminal --force-window=no --volume=" + Math.round(volumen) + " --loop-playlist=" + (repetir === 1 ? "inf" : "no") + " --loop-file=" + (repetir === 2 ? "inf" : "no") + " --input-ipc-server=\"$2\"",
       "mimusica", runDir, socketPath])
     reintento.restart()
   }
 
   function alConectar() {
     arrancando = false
-    var obs = ["pause", "idle-active", "path", "filename/no-ext", "duration", "volume"]
+    var obs = ["pause", "idle-active", "path", "filename/no-ext", "duration", "volume", "loop-playlist", "loop-file"]
     for (var i = 0; i < obs.length; i++)
       sock.write(JSON.stringify({ command: ["observe_property", i + 1, obs[i]] }) + "\n")
     var p = pendientes
     pendientes = []
+    // Si mpv ya sonaba (p. ej. tras recargar el shell), no se avisa de esa canción.
+    if (p.length === 0) silencioAviso.restart()
     for (var j = 0; j < p.length; j++) sock.write(JSON.stringify({ command: p[j] }) + "\n")
     sock.flush()
   }
@@ -270,6 +352,8 @@ Panel {
     case "filename/no-ext": archivo = typeof d === "string" ? d.slice(0, 300) : ""; break
     case "duration": duracion = typeof d === "number" ? d : 0; break
     case "volume": if (typeof d === "number") volumen = d; break
+    case "loop-playlist": bucleLista = d !== false && d !== "no"; break
+    case "loop-file": bucleCancion = d !== false && d !== "no"; break
     }
   }
 
@@ -354,6 +438,32 @@ Panel {
     aleatorio = !aleatorio
     if (sonando) enviar([aleatorio ? "playlist-shuffle" : "playlist-unshuffle"])
   }
+  // Repetir: no → toda la cola → la canción → no.
+  property bool bucleLista: false
+  property bool bucleCancion: false
+  onBucleListaChanged: repetir = bucleCancion ? 2 : (bucleLista ? 1 : 0)
+  onBucleCancionChanged: repetir = bucleCancion ? 2 : (bucleLista ? 1 : 0)
+  function cambiarRepetir() {
+    repetir = (repetir + 1) % 3
+    if (sock.connected) {
+      enviar(["set_property", "loop-playlist", repetir === 1 ? "inf" : "no"])
+      enviar(["set_property", "loop-file", repetir === 2 ? "inf" : "no"])
+    }
+  }
+
+  // Aviso del escritorio al empezar cada canción (no con el panel abierto).
+  property string ultimaAvisada: ""
+  Timer { id: silencioAviso; interval: 2000 }
+  function avisar(c) {
+    if (!c || c.p === ultimaAvisada) return
+    ultimaAvisada = c.p
+    if (silencioAviso.running || root.opened) return
+    Quickshell.execDetached(["notify-send", "-a", "Mi música", "-t", "4000",
+      "-h", "string:x-canonical-private-synchronous:mimusica",
+      "-i", c.c ? c.c : "audio-x-generic",
+      c.t, c.a + (c.al ? "  ·  " + c.al : "")])
+  }
+
   function detener() { if (sock.connected) enviar(["quit"]) }
 
   // Ir al disco de lo que suena.
@@ -386,7 +496,7 @@ Panel {
   // Última canción conocida: se mantiene durante el salto entre pistas.
   property var cancionPanel: null
   readonly property var cancionVista: cancionActual ? cancionActual : (sonandoPanel ? cancionPanel : null)
-  onCancionActualChanged: if (cancionActual) cancionPanel = cancionActual
+  onCancionActualChanged: if (cancionActual) { cancionPanel = cancionActual; avisar(cancionActual) }
   onSonandoPanelChanged: if (!sonandoPanel) cancionPanel = null
 
   // ---------- barra ----------
@@ -399,6 +509,7 @@ Panel {
     spacing: Style.space(6)
 
     Text {
+      id: icono
       textFormat: Text.PlainText
       anchors.verticalCenter: parent.verticalCenter
       text: root.sonando && root.pausado ? "󰐊" : "󰝚"
@@ -443,7 +554,9 @@ Panel {
   // ---------- panel ----------
   KeyboardPanel {
     id: panel
-    anchorItem: root
+    // Anclado al ícono (que no se mueve) y no a todo el widget, que cambia de
+    // ancho con el nombre de la canción: así el panel abre siempre en el mismo sitio.
+    anchorItem: icono
     owner: root
     bar: root.bar
     open: root.opened
@@ -593,6 +706,14 @@ Panel {
           enabled: root.sonando
           opacity: enabled ? 1 : 0.4
           onClicked: root.siguiente()
+        }
+        Button {
+          iconText: root.repetir === 2 ? "󰑘" : "󰑖"
+          tooltipText: root.repetir === 0 ? "Repetir: no" : (root.repetir === 1 ? "Repetir: toda la cola" : "Repetir: esta canción")
+          foreground: root.fg
+          selected: root.repetir > 0
+          opacity: root.repetir > 0 ? 1 : 0.5
+          onClicked: root.cambiarRepetir()
         }
         Button {
           iconText: "󰓛"

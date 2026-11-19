@@ -196,13 +196,13 @@ def main():
                 ext_img = ".png" if portada[:4] == b"\x89PNG" else ".jpg"
                 destino = os.path.join(dir_portadas, cid + ext_img)
                 if not os.path.exists(destino):
-                    with open(destino + ".tmp", "wb") as f:
+                    with open(destino + ".%d.tmp" % os.getpid(), "wb") as f:
                         f.write(portada)
-                    os.replace(destino + ".tmp", destino)
+                    os.replace(destino + ".%d.tmp" % os.getpid(), destino)
                 e["c"] = destino
             nuevo[ruta] = e
 
-    tmp = ruta_cache + ".tmp"
+    tmp = ruta_cache + ".%d.tmp" % os.getpid()   # único: dos lecturas a la vez no chocan
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"v": VERSION_CACHE, "archivos": nuevo}, f, ensure_ascii=False)
     os.replace(tmp, ruta_cache)
