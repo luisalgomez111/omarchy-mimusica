@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "io.github.luisalgomez111.mimusica",
   "name": "Mi música",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "luisalgomez111",
-  "description": "Reproductor de la biblioteca local (~/Music) con mpv: buscador, cola, aleatorio y volumen.",
+  "description": "Reproductor de la biblioteca local (~/Music) con mpv: buscador, listas, espectro, cola, aleatorio y volumen.",
   "kinds": ["bar-widget"],
   "entryPoints": {
     "barWidget": "Panel.qml"

@@ -12,7 +12,9 @@ Salida: [{"t","a","aa","al","n","d","y","g","p","c","k"}, ...]
 import hashlib
 import json
 import os
+import stat
 import sys
+import time
 import unicodedata
 
 EXTENSIONES = {".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".wma"}
@@ -69,7 +71,16 @@ def separar_terminado(enc, datos):
 def leer_id3(ruta):
     """Devuelve (etiquetas, bytes_de_carátula|None)."""
     etiquetas, portada = {}, None
-    with open(ruta, "rb") as f:
+    try:
+        fd = os.open(ruta, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return etiquetas, portada
+    with os.fdopen(fd, "rb") as f:
+        try:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return etiquetas, portada
+        except OSError:
+            return etiquetas, portada
         cab = f.read(10)
         if len(cab) < 10 or cab[:3] != b"ID3":
             return etiquetas, portada
@@ -147,9 +158,18 @@ def main():
         guardado = {}
     anterior = guardado.get("archivos", {})
     nuevo = {}
+    inicio = time.monotonic()
+    LIMITE_SEGUNDOS = 40
+    agotado = False
 
     for carpeta, _, archivos in os.walk(raiz):
+        if time.monotonic() - inicio > LIMITE_SEGUNDOS:
+            agotado = True
+            break
         for nombre in archivos:
+            if time.monotonic() - inicio > LIMITE_SEGUNDOS:
+                agotado = True
+                break
             base, ext = os.path.splitext(nombre)
             if ext.lower() not in EXTENSIONES:
                 continue
@@ -157,6 +177,8 @@ def main():
             try:
                 st = os.stat(ruta)
             except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
                 continue
             firma = f"{st.st_mtime_ns}:{st.st_size}"
             previo = anterior.get(ruta)
@@ -202,6 +224,8 @@ def main():
                 e["c"] = destino
             nuevo[ruta] = e
 
+    if agotado:
+        print("biblioteca: lectura interrumpida por límite de tiempo", file=sys.stderr)
     tmp = ruta_cache + ".%d.tmp" % os.getpid()   # único: dos lecturas a la vez no chocan
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"v": VERSION_CACHE, "archivos": nuevo}, f, ensure_ascii=False)
